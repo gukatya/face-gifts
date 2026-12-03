@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { api } from "../services/api";
 import { useAuth } from "../contexts/AuthContext";
-import type { Event, GiftSet, GiftItem, Nomination } from "../types";
+import type { Event, EventLogEntry, GiftSet, GiftItem, Nomination } from "../types";
 import type { PigmentWithSettings, ConsumableWithSettings } from "../types/catalog";
 
 const _TRANSLIT: Record<string, string> = {
@@ -64,11 +64,33 @@ type CatalogEntry = {
   price: number;
 };
 
+const LOG_LABELS: Record<string, string> = {
+  create: "мероприятие создано",
+  update: "мероприятие изменено",
+  generate: "наборы пересобраны",
+  set_update: "набор изменён",
+  set_add: "набор добавлен",
+  set_delete: "набор удалён",
+  submit: "отправлено на согласование",
+  recall: "отозвано в черновик",
+  approve: "утверждено",
+  unapprove: "утверждение снято",
+  boss_sent: "отправлено боссу в Telegram",
+  boss_approved: "отмечено: согласовано",
+  boss_rejected: "отмечено: не согласовано",
+  boss_pending: "отмечено: ожидает согласования",
+  boss_reset: "отметка согласования сброшена",
+  ship: "отмечено: отгружено",
+  unship: "отметка отгрузки снята",
+  delete: "мероприятие удалено",
+  restore: "мероприятие восстановлено",
+};
+
 export default function DraftPage() {
   const { id } = useParams<{ id: string }>();
   const eventId = Number(id);
   const navigate = useNavigate();
-  const { role, name: userName } = useAuth();
+  const { isStaff, name: userName } = useAuth();
 
   const [event, setEvent] = useState<Event | null>(null);
   const [sets, setSets] = useState<GiftSet[]>([]);
@@ -112,6 +134,10 @@ export default function DraftPage() {
   const [bossComment, setBossComment] = useState("");
   const [sendingBoss, setSendingBoss] = useState(false);
 
+  // Action history (staff only)
+  const [log, setLog] = useState<EventLogEntry[]>([]);
+  const [showLog, setShowLog] = useState(false);
+
   const saveSetCount = async (gs: GiftSet, newCount: number) => {
     if (!event) return;
     setEditingCountId(null);
@@ -136,6 +162,11 @@ export default function DraftPage() {
   };
 
   useEffect(() => { load(); }, [eventId]);
+
+  useEffect(() => {
+    if (!isStaff || !event) return;
+    api.events.log(eventId).then(setLog).catch(() => {});
+  }, [eventId, isStaff, event?.status, event?.boss_approval_status, event?.gifts_sent, event?.shipped_date]);
 
   const addNewSet = async () => {
     if (!event) return;
@@ -272,6 +303,16 @@ export default function DraftPage() {
   const handleUnapprove = async () => {
     const updated = await api.events.unapprove(eventId);
     setEvent(updated);
+  };
+
+  const handleBossStatus = async (status: "approved_boss" | "rejected_boss" | null) => {
+    if (status === "approved_boss" && !window.confirm("Отметить мероприятие как согласованное боссом?")) return;
+    try {
+      const updated = await api.events.setBossStatus(eventId, status);
+      setEvent(updated);
+    } catch {
+      alert("Не удалось сохранить отметку. Попробуй ещё раз.");
+    }
   };
 
   const handleSubmit = async () => {
@@ -559,6 +600,8 @@ export default function DraftPage() {
                     ? "rgba(180,140,0,0.7)"
                     : event.boss_approval_status === "approved_boss"
                     ? "rgba(0,140,60,0.7)"
+                    : event.boss_approval_status === "rejected_boss"
+                    ? "rgba(170,40,40,0.7)"
                     : "rgba(30,30,30,0.45)",
                   backdropFilter: "blur(12px)",
                   WebkitBackdropFilter: "blur(12px)",
@@ -570,8 +613,42 @@ export default function DraftPage() {
                   ? "⏳ Ожидает БОСС"
                   : event.boss_approval_status === "approved_boss"
                   ? "✅ Согласовано БОСС"
+                  : event.boss_approval_status === "rejected_boss"
+                  ? "❌ Не согласовано БОСС"
                   : "Согласование БОСС"}
               </button>
+            )}
+
+            {/* Manual boss decision — for answers given outside the Telegram buttons */}
+            {isStaff && sets.length > 0 && (
+              <div className="flex items-center gap-1 text-xs text-black/50">
+                <span className="hidden sm:inline">Отметить:</span>
+                <button
+                  className="btn-secondary text-xs py-1.5 px-3"
+                  onClick={() => handleBossStatus("approved_boss")}
+                  disabled={event.boss_approval_status === "approved_boss"}
+                  title="Босс согласовал (например, в личных сообщениях)"
+                >
+                  Согласовано
+                </button>
+                <button
+                  className="btn-secondary text-xs py-1.5 px-3"
+                  onClick={() => handleBossStatus("rejected_boss")}
+                  disabled={event.boss_approval_status === "rejected_boss"}
+                  title="Босс не согласовал"
+                >
+                  Не согласовано
+                </button>
+                {event.boss_approval_status && (
+                  <button
+                    className="text-xs text-black/30 hover:text-black/60 transition-colors px-1"
+                    onClick={() => handleBossStatus(null)}
+                    title="Сбросить отметку согласования"
+                  >
+                    Сбросить
+                  </button>
+                )}
+              </div>
             )}
 
             {/* Recall to draft — when still pending */}
@@ -586,7 +663,7 @@ export default function DraftPage() {
             )}
 
             {/* Approve — stays visible once approved, just disabled + highlighted */}
-            {role === "admin" && sets.length > 0 && (event.status === "pending" || event.status === "approved") && (
+            {isStaff && sets.length > 0 && (event.status === "pending" || event.status === "approved") && (
               <button
                 className={`btn-primary text-sm flex items-center gap-1.5 ${
                   event.status === "approved" ? "pointer-events-none" : ""
@@ -601,7 +678,7 @@ export default function DraftPage() {
             )}
 
             {/* Revert approval — small, separate from the highlighted state above */}
-            {role === "admin" && event.status === "approved" && (
+            {isStaff && event.status === "approved" && (
               <button
                 className="text-xs text-black/30 hover:text-black/60 transition-colors px-1"
                 onClick={handleUnapprove}
@@ -1045,6 +1122,44 @@ export default function DraftPage() {
                 >
                   + Добавить набор
                 </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Action history */}
+      {isStaff && (
+        <div className="mt-8">
+          <button
+            className="text-xs text-black/40 hover:text-black/70 transition-colors"
+            onClick={() => setShowLog((v) => !v)}
+          >
+            {showLog ? "▾" : "▸"} История действий{log.length > 0 ? ` (${log.length})` : ""}
+          </button>
+          {showLog && (
+            <div className="card mt-2 divide-y divide-black/5">
+              {log.length === 0 ? (
+                <div className="text-xs text-black/30 py-1">Пока пусто</div>
+              ) : (
+                log.map((l) => (
+                  <div key={l.id} className="flex items-baseline justify-between gap-3 py-1.5 text-xs">
+                    <div className="min-w-0">
+                      <span className="font-semibold text-luxe-black">{l.actor}</span>
+                      {l.actor_role === "manager" && <span className="text-black/30"> · менеджер</span>}
+                      {l.actor_role === "telegram" && <span className="text-black/30"> · Telegram</span>}
+                      <span className="text-black/60"> — {LOG_LABELS[l.action] ?? l.action}</span>
+                      {l.details && <span className="text-black/30"> ({l.details})</span>}
+                    </div>
+                    <div className="text-black/30 tabular-nums shrink-0">
+                      {l.created_at
+                        ? new Date(l.created_at).toLocaleString("ru-RU", {
+                            day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
+                          })
+                        : ""}
+                    </div>
+                  </div>
+                ))
               )}
             </div>
           )}

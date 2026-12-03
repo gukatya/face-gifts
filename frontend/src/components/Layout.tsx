@@ -42,7 +42,7 @@ export default function Layout() {
                 {navLink("/proposals", "Предложения")}
                 {navLink("/analytics", "Аналитика")}
                 {role === "admin"    && navLink("/knowledge", "Каталог")}
-                {role === "employee" && navLink("/reference", "Памятка")}
+                {role !== "admin"    && navLink("/reference", "Памятка")}
               </nav>
               <Link
                 to="/profile"
@@ -50,7 +50,7 @@ export default function Layout() {
                   loc.pathname === "/profile" ? "text-white font-medium" : "text-white/40 hover:text-white/70"
                 }`}
               >
-                {name ?? (role === "admin" ? "Администратор" : "Сотрудник")}
+                {name ?? (role === "admin" ? "Администратор" : role === "manager" ? "Менеджер" : "Сотрудник")}
               </Link>
               <button
                 onClick={handleLogout}
@@ -66,7 +66,7 @@ export default function Layout() {
             {navLink("/proposals", "Предложения")}
             {navLink("/analytics", "Аналитика")}
             {role === "admin"    && navLink("/knowledge", "Каталог")}
-            {role === "employee" && navLink("/reference", "Памятка")}
+            {role !== "admin"    && navLink("/reference", "Памятка")}
           </nav>
         </div>
       </header>

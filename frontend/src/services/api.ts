@@ -1,4 +1,4 @@
-import type { Event, EventCreate, GiftSet, CalcLevels, Nomination, MonthlyBudget, DashboardStats, Proposal, ProposalCreate, ProposalMessage } from "../types";
+import type { Event, EventCreate, EventLogEntry, GiftSet, CalcLevels, Nomination, MonthlyBudget, DashboardStats, Proposal, ProposalCreate, ProposalMessage } from "../types";
 import type {
   RegionRankingOut,
   RegionRankingItem,
@@ -12,20 +12,25 @@ import type {
 
 const BASE = "/api";
 
-function getToken(): string | null {
+function getAuth(): { token: string | null; name: string | null } {
   try {
     const raw = localStorage.getItem("face_auth");
-    if (raw) return (JSON.parse(raw) as { token?: string }).token ?? null;
+    if (raw) {
+      const a = JSON.parse(raw) as { token?: string; name?: string };
+      return { token: a.token ?? null, name: a.name ?? null };
+    }
   } catch {}
-  return null;
+  return { token: null, name: null };
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const token = getToken();
+  const { token, name } = getAuth();
   const res = await fetch(`${BASE}${path}`, {
     headers: {
       "Content-Type": "application/json",
       ...(token ? { "X-Auth-Token": token } : {}),
+      // header values must be latin-1, so the (Cyrillic) name is URL-encoded
+      ...(name ? { "X-User-Name": encodeURIComponent(name) } : {}),
       ...options?.headers,
     },
     ...options,
@@ -87,6 +92,9 @@ export const api = {
       request<Event>(`/events/${id}/approve`, { method: "PATCH" }),
     unapprove: (id: number) =>
       request<Event>(`/events/${id}/unapprove`, { method: "PATCH" }),
+    setBossStatus: (id: number, status: "approved_boss" | "rejected_boss" | "pending_boss" | null) =>
+      request<Event>(`/events/${id}/boss-status`, { method: "PATCH", body: JSON.stringify({ status }) }),
+    log: (id: number) => request<EventLogEntry[]>(`/events/${id}/log`),
     notifyBoss: (id: number, payload?: { comment?: string; sent_by?: string }) =>
       request<{ status: string }>(`/events/${id}/notify-boss`, {
         method: "POST",
@@ -180,11 +188,11 @@ export const api = {
   },
   auth: {
     login: (username: string, password: string) =>
-      request<{ role: "admin" | "employee"; token: string; name: string }>("/auth/login", {
+      request<{ role: "admin" | "manager" | "employee"; token: string; name: string }>("/auth/login", {
         method: "POST",
         body: JSON.stringify({ username, password }),
       }),
-    me: () => request<{ role: "admin" | "employee" }>("/auth/me"),
+    me: () => request<{ role: "admin" | "manager" | "employee" }>("/auth/me"),
   },
   admin: {
     backupDownloadUrl: () => `/api/admin/backup/download`,

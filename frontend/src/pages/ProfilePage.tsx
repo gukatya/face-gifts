@@ -32,7 +32,7 @@ export default function ProfilePage() {
           <div>
             <div className="font-semibold text-luxe-black">{name ?? "—"}</div>
             <div className="text-sm text-black/40">
-              {role === "admin" ? "Администратор" : "Сотрудник"}
+              {role === "admin" ? "Администратор" : role === "manager" ? "Менеджер" : "Сотрудник"}
             </div>
           </div>
         </div>

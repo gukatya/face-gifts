@@ -194,3 +194,17 @@ class ConsumableSettings(Base):
     gift_priority_override = Column(String, nullable=True)
     sort_order = Column(Integer, default=0)
     consumable = relationship("Consumable")
+
+
+class EventLog(Base):
+    """Audit trail: who did what with an event (no FK, so history survives hard deletes)."""
+    __tablename__ = "event_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    event_id = Column(Integer, index=True, nullable=False)
+    action = Column(String(50), nullable=False)       # approve / unapprove / boss_approved / ship / ...
+    actor = Column(String(100), nullable=False)        # display name
+    actor_role = Column(String(20), nullable=True)     # admin / manager / employee / telegram
+    verified = Column(Boolean, default=False)          # True when identity comes from a personal token
+    details = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)

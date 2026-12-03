@@ -58,7 +58,7 @@ const EVENT_TYPE_LABELS: Record<string, string> = {
 
 export default function DashboardPage() {
   const navigate = useNavigate();
-  const { role, name: userName } = useAuth();
+  const { role, isStaff, name: userName } = useAuth();
   const [events, setEvents] = useState<Event[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -223,7 +223,7 @@ export default function DashboardPage() {
 
         {/* Фильтр по типу ивента + "Мои" */}
         <div className="flex gap-2 flex-wrap">
-          {role === "employee" && (
+          {role !== "admin" && (
             <button
               onClick={() => setMyOnly((v) => !v)}
               className={`text-xs px-3 py-1.5 rounded-full border transition-colors ${
@@ -476,7 +476,7 @@ export default function DashboardPage() {
                               </svg>
                               Отгружено
                             </button>
-                          ) : event.status === "pending" && role === "admin" ? (
+                          ) : event.status === "pending" && isStaff ? (
                             <button
                               className="btn-primary text-xs py-1.5 px-3 flex items-center gap-1.5"
                               onClick={() => handleQuickApprove(event.id)}

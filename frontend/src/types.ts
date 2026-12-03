@@ -159,3 +159,13 @@ export interface CalcLevels {
   Нормальный: number;
   Хороший: number;
 }
+
+export interface EventLogEntry {
+  id: number;
+  action: string;
+  actor: string;
+  actor_role: string | null;
+  verified: boolean;
+  details: string | null;
+  created_at: string | null;
+}

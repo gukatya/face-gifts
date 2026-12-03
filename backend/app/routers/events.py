@@ -13,7 +13,9 @@ import urllib.request
 from ..database import get_db
 from ..models import Event, GiftSet
 from ..schemas import EventCreate, EventOut, GiftSetOut, GiftSetItemsUpdate, CalcRequest, CalcResponse, DeleteEventPayload
-from .auth import require_admin
+from .auth import require_admin, require_staff, get_actor
+from ..services.audit import log_action
+from ..models import EventLog
 
 TG_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TG_BOSS_CHAT = os.getenv("TELEGRAM_BOSS_CHAT_ID", "")
@@ -83,19 +85,20 @@ def list_trash(db: Session = Depends(get_db)):
 
 
 @router.patch("/{event_id}/restore", response_model=EventOut)
-def restore_event(event_id: int, db: Session = Depends(get_db)):
+def restore_event(event_id: int, db: Session = Depends(get_db), actor: dict = Depends(get_actor)):
     event = db.query(Event).filter(Event.id == event_id).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found")
     event.deleted_at = None
     event.delete_reason = None
+    log_action(db, event_id, "restore", actor)
     db.commit()
     db.refresh(event)
     return event
 
 
 @router.post("/", response_model=EventOut, status_code=201)
-def create_event(payload: EventCreate, db: Session = Depends(get_db)):
+def create_event(payload: EventCreate, db: Session = Depends(get_db), actor: dict = Depends(get_actor)):
     # Auto-resolve region from country if not supplied
     region = payload.region
     if not region:
@@ -128,6 +131,8 @@ def create_event(payload: EventCreate, db: Session = Depends(get_db)):
         status="draft",
     )
     db.add(event)
+    db.flush()
+    log_action(db, event.id, "create", actor)
     db.commit()
     db.refresh(event)
     return event
@@ -142,18 +147,19 @@ def get_event(event_id: int, db: Session = Depends(get_db)):
 
 
 @router.delete("/{event_id}", status_code=204)
-def delete_event(event_id: int, payload: DeleteEventPayload, db: Session = Depends(get_db)):
+def delete_event(event_id: int, payload: DeleteEventPayload, db: Session = Depends(get_db), actor: dict = Depends(get_actor)):
     from datetime import datetime as dt
     event = db.query(Event).filter(Event.id == event_id).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found")
     event.deleted_at = dt.utcnow()
     event.delete_reason = payload.reason
+    log_action(db, event_id, "delete", actor, payload.reason)
     db.commit()
 
 
 @router.put("/{event_id}", response_model=EventOut)
-def update_event(event_id: int, payload: EventCreate, db: Session = Depends(get_db)):
+def update_event(event_id: int, payload: EventCreate, db: Session = Depends(get_db), actor: dict = Depends(get_actor)):
     event = db.query(Event).filter(Event.id == event_id).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found")
@@ -162,6 +168,7 @@ def update_event(event_id: int, payload: EventCreate, db: Session = Depends(get_
             event.nominations_data = value
         elif hasattr(event, field):
             setattr(event, field, value)
+    log_action(db, event_id, "update", actor)
     db.commit()
     db.refresh(event)
     return event
@@ -183,61 +190,67 @@ def generate_event_draft(
     event_id: int,
     variant: int = Query(0, ge=0, le=20),
     db: Session = Depends(get_db),
+    actor: dict = Depends(get_actor),
 ):
     event = db.query(Event).filter(Event.id == event_id).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found")
     sets = generate_draft(db, event, variant=variant)
+    log_action(db, event_id, "generate", actor)
     db.commit()
     return sets
 
 
 @router.patch("/{event_id}/submit", response_model=EventOut)
-def submit_event(event_id: int, db: Session = Depends(get_db)):
+def submit_event(event_id: int, db: Session = Depends(get_db), actor: dict = Depends(get_actor)):
     """Employee manually submits draft for admin approval."""
     event = db.query(Event).filter(Event.id == event_id).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found")
     if event.status == "draft":
         event.status = "pending"
+        log_action(db, event_id, "submit", actor)
         db.commit()
         db.refresh(event)
     return event
 
 
 @router.patch("/{event_id}/recall", response_model=EventOut)
-def recall_event(event_id: int, db: Session = Depends(get_db)):
+def recall_event(event_id: int, db: Session = Depends(get_db), actor: dict = Depends(get_actor)):
     """Employee recalls submission — back to draft for more editing."""
     event = db.query(Event).filter(Event.id == event_id).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found")
     if event.status == "pending":
         event.status = "draft"
+        log_action(db, event_id, "recall", actor)
         db.commit()
         db.refresh(event)
     return event
 
 
-@router.patch("/{event_id}/approve", response_model=EventOut, dependencies=[Depends(require_admin)])
-def approve_event(event_id: int, db: Session = Depends(get_db)):
+@router.patch("/{event_id}/approve", response_model=EventOut, dependencies=[Depends(require_staff)])
+def approve_event(event_id: int, db: Session = Depends(get_db), actor: dict = Depends(get_actor)):
     """Move event to approved status."""
     event = db.query(Event).filter(Event.id == event_id).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found")
     event.status = "approved"
+    log_action(db, event_id, "approve", actor)
     db.commit()
     db.refresh(event)
     return event
 
 
-@router.patch("/{event_id}/unapprove", response_model=EventOut, dependencies=[Depends(require_admin)])
-def unapprove_event(event_id: int, db: Session = Depends(get_db)):
+@router.patch("/{event_id}/unapprove", response_model=EventOut, dependencies=[Depends(require_staff)])
+def unapprove_event(event_id: int, db: Session = Depends(get_db), actor: dict = Depends(get_actor)):
     """Move approved event back to pending."""
     event = db.query(Event).filter(Event.id == event_id).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found")
     if event.status == "approved":
         event.status = "pending"
+        log_action(db, event_id, "unapprove", actor)
     db.commit()
     db.refresh(event)
     return event
@@ -249,7 +262,7 @@ def get_event_sets(event_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/{event_id}/sets", response_model=GiftSetOut)
-def add_gift_set(event_id: int, payload: AddSetPayload, db: Session = Depends(get_db)):
+def add_gift_set(event_id: int, payload: AddSetPayload, db: Session = Depends(get_db), actor: dict = Depends(get_actor)):
     """Add a single empty set to a custom event."""
     event = db.query(Event).filter(Event.id == event_id).first()
     if not event:
@@ -263,35 +276,38 @@ def add_gift_set(event_id: int, payload: AddSetPayload, db: Session = Depends(ge
         total_price=0,
     )
     db.add(gs)
+    log_action(db, event_id, "set_add", actor, payload.nomination_name)
     db.commit()
     db.refresh(gs)
     return gs
 
 
 @router.delete("/{event_id}/sets/{set_id}", status_code=204)
-def delete_gift_set(event_id: int, set_id: int, db: Session = Depends(get_db)):
+def delete_gift_set(event_id: int, set_id: int, db: Session = Depends(get_db), actor: dict = Depends(get_actor)):
     """Delete a single set from a custom event."""
     gs = db.query(GiftSet).filter(GiftSet.id == set_id, GiftSet.event_id == event_id).first()
     if not gs:
         raise HTTPException(status_code=404, detail="Gift set not found")
+    log_action(db, event_id, "set_delete", actor, gs.nomination_name)
     db.delete(gs)
     db.commit()
 
 
 @router.put("/{event_id}/sets/{set_id}", response_model=GiftSetOut)
-def update_gift_set(event_id: int, set_id: int, payload: GiftSetItemsUpdate, db: Session = Depends(get_db)):
+def update_gift_set(event_id: int, set_id: int, payload: GiftSetItemsUpdate, db: Session = Depends(get_db), actor: dict = Depends(get_actor)):
     gs = db.query(GiftSet).filter(GiftSet.id == set_id, GiftSet.event_id == event_id).first()
     if not gs:
         raise HTTPException(status_code=404, detail="Gift set not found")
     gs.items = payload.items
     gs.total_price = sum(i.get("price", 0) * i.get("qty", 1) for i in payload.items)
+    log_action(db, event_id, "set_update", actor, gs.nomination_name)
     db.commit()
     db.refresh(gs)
     return gs
 
 
 @router.patch("/{event_id}/ship", response_model=EventOut)
-def ship_event(event_id: int, payload: ShipPayload, db: Session = Depends(get_db)):
+def ship_event(event_id: int, payload: ShipPayload, db: Session = Depends(get_db), actor: dict = Depends(get_actor)):
     """Mark event gifts as shipped. Sets shipped_date to today if not provided."""
     from datetime import date
     event = db.query(Event).filter(Event.id == event_id).first()
@@ -299,19 +315,21 @@ def ship_event(event_id: int, payload: ShipPayload, db: Session = Depends(get_db
         raise HTTPException(status_code=404, detail="Event not found")
     event.gifts_sent = True
     event.shipped_date = payload.shipped_date or date.today().isoformat()
+    log_action(db, event_id, "ship", actor, event.shipped_date)
     db.commit()
     db.refresh(event)
     return event
 
 
 @router.patch("/{event_id}/unship", response_model=EventOut)
-def unship_event(event_id: int, db: Session = Depends(get_db)):
+def unship_event(event_id: int, db: Session = Depends(get_db), actor: dict = Depends(get_actor)):
     """Unmark event as shipped."""
     event = db.query(Event).filter(Event.id == event_id).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found")
     event.gifts_sent = False
     event.shipped_date = None
+    log_action(db, event_id, "unship", actor)
     db.commit()
     db.refresh(event)
     return event
@@ -357,7 +375,7 @@ def _build_total(event: Event, sets: list) -> int:
 
 
 @router.post("/{event_id}/notify-boss")
-def notify_boss(event_id: int, payload: BossApprovalPayload, db: Session = Depends(get_db)):
+def notify_boss(event_id: int, payload: BossApprovalPayload, db: Session = Depends(get_db), actor: dict = Depends(get_actor)):
     """Send Excel + approval buttons to boss Telegram chat."""
     boss_chat = TG_BOSS_CHAT or os.getenv("TELEGRAM_BOSS_CHAT_ID", "")
     if not boss_chat:
@@ -451,9 +469,68 @@ def notify_boss(event_id: int, payload: BossApprovalPayload, db: Session = Depen
     event.boss_approval_status = "pending_boss"
     event.boss_approval_comment = payload.comment
     event.boss_tg_message_id = msg_id
+    log_action(db, event_id, "boss_sent", actor)
     db.commit()
     db.refresh(event)
     return {"status": "sent", "message_id": msg_id}
+
+
+class BossStatusPayload(BaseModel):
+    # approved_boss / rejected_boss / pending_boss, or null to clear the mark
+    status: Optional[str] = None
+
+
+_BOSS_STATUS_ACTIONS = {
+    "approved_boss": "boss_approved",
+    "rejected_boss": "boss_rejected",
+    "pending_boss": "boss_pending",
+    None: "boss_reset",
+}
+
+
+@router.patch("/{event_id}/boss-status", response_model=EventOut, dependencies=[Depends(require_staff)])
+def set_boss_status(
+    event_id: int,
+    payload: BossStatusPayload,
+    db: Session = Depends(get_db),
+    actor: dict = Depends(get_actor),
+):
+    """Manually record the boss decision (e.g. when it was given outside the Telegram buttons)."""
+    if payload.status not in _BOSS_STATUS_ACTIONS:
+        raise HTTPException(status_code=422, detail="Неверный статус согласования")
+    event = db.query(Event).filter(Event.id == event_id).first()
+    if not event:
+        raise HTTPException(status_code=404, detail="Event not found")
+    event.boss_approval_status = payload.status
+    if payload.status == "approved_boss":
+        event.status = "approved"
+    log_action(db, event_id, _BOSS_STATUS_ACTIONS[payload.status], actor)
+    db.commit()
+    db.refresh(event)
+    return event
+
+
+@router.get("/{event_id}/log")
+def get_event_log(event_id: int, db: Session = Depends(get_db)):
+    rows = (
+        db.query(EventLog)
+        .filter(EventLog.event_id == event_id)
+        .order_by(EventLog.created_at.desc(), EventLog.id.desc())
+        .limit(200)
+        .all()
+    )
+    return [
+        {
+            "id": r.id,
+            "action": r.action,
+            "actor": r.actor,
+            "actor_role": r.actor_role,
+            "verified": bool(r.verified),
+            "details": r.details,
+            "created_at": r.created_at.isoformat() + "Z" if r.created_at else None,
+        }
+        for r in rows
+    ]
 
 
 @router.get("/{event_id}/export")

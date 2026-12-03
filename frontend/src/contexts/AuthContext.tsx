@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 
-export type Role = "admin" | "employee";
+export type Role = "admin" | "manager" | "employee";
 
 interface AuthState {
   role: Role | null;
@@ -9,6 +9,8 @@ interface AuthState {
 }
 
 interface AuthCtx extends AuthState {
+  /** admin or manager: may approve events and set approval/shipping marks */
+  isStaff: boolean;
   login: (role: Role, token: string, name: string) => void;
   logout: () => void;
 }
@@ -17,6 +19,7 @@ const AuthContext = createContext<AuthCtx>({
   role: null,
   token: null,
   name: null,
+  isStaff: false,
   login: () => {},
   logout: () => {},
 });
@@ -44,7 +47,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ ...state, login, logout }}>
+    <AuthContext.Provider
+      value={{ ...state, isStaff: state.role === "admin" || state.role === "manager", login, logout }}
+    >
       {children}
     </AuthContext.Provider>
   );

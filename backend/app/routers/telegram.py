@@ -6,6 +6,7 @@ from fastapi import APIRouter, Request, Response
 from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import Event
+from ..services.audit import log_action
 from fastapi import Depends
 
 router = APIRouter(prefix="/telegram", tags=["telegram"])
@@ -80,6 +81,7 @@ async def telegram_webhook(request: Request, db: Session = Depends(get_db)):
         event.status = "approved"
         event.gifts_sent = True
         event.shipped_date = date.today().isoformat()
+        log_action(db, event.id, "boss_approved", {"name": user_name, "role": "telegram", "verified": True}, "через Telegram")
         db.commit()
 
         # Edit original message — remove buttons, add approval mark
@@ -95,6 +97,7 @@ async def telegram_webhook(request: Request, db: Session = Depends(get_db)):
 
     elif action == "boss_reject":
         event.boss_approval_status = "rejected_boss"
+        log_action(db, event.id, "boss_rejected", {"name": user_name, "role": "telegram", "verified": True}, "через Telegram")
         db.commit()
 
         original_caption = message.get("caption", "")
