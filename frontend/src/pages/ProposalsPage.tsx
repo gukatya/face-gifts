@@ -336,7 +336,7 @@ function ProposalCard({ proposal, onDecide, onEdit, onDelete, onOpenChat }: {
   onDelete: (p: Proposal) => void;
   onOpenChat: (p: Proposal) => void;
 }) {
-  const { role } = useAuth();
+  const { isStaff } = useAuth();
   const [showRaw, setShowRaw] = useState(false);
   const isNew = proposal.status === "new";
   const isChat = proposal.status === "chat";
@@ -415,6 +415,9 @@ function ProposalCard({ proposal, onDecide, onEdit, onDelete, onOpenChat }: {
           💬 {proposal.decision_comment}
         </div>
       )}
+      {proposal.decided_by && (
+        <div className="text-xs text-black/35">Решение: {proposal.decided_by}</div>
+      )}
 
       {/* Raw text toggle */}
       {proposal.raw_text && (
@@ -432,7 +435,7 @@ function ProposalCard({ proposal, onDecide, onEdit, onDelete, onOpenChat }: {
 
       {/* Actions */}
       <div className="flex flex-col gap-2 pt-1 border-t border-black/5">
-        {role === "admin" && (isNew || isChat) && (
+        {isStaff && (isNew || isChat) && (
           <div className="flex gap-2">
             <button
               className="btn-primary text-sm py-1.5 flex-1"

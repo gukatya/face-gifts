@@ -165,6 +165,7 @@ class Proposal(Base):
     status        = Column(String(20), default="new")  # new / approved / rejected
     decision_comment = Column(Text, nullable=True)
     decided_at    = Column(DateTime, nullable=True)
+    decided_by    = Column(String(100), nullable=True)   # who made the decision
     created_at    = Column(DateTime, default=datetime.utcnow)
 
     messages = relationship("ProposalMessage", back_populates="proposal", order_by="ProposalMessage.created_at")

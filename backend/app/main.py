@@ -99,6 +99,7 @@ _MIGRATIONS = [
     "ALTER TABLE events ADD COLUMN boss_approval_status VARCHAR(20)",
     "ALTER TABLE events ADD COLUMN boss_approval_comment TEXT",
     "ALTER TABLE events ADD COLUMN boss_tg_message_id INTEGER",
+    "ALTER TABLE proposals ADD COLUMN decided_by VARCHAR(100)",
 ]
 with engine.connect() as _conn:
     for _stmt in _MIGRATIONS:

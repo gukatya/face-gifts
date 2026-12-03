@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models import Proposal, ProposalMessage
+from .auth import require_staff, get_actor
 
 router = APIRouter(prefix="/proposals", tags=["proposals"])
 
@@ -61,6 +62,7 @@ class ProposalOut(BaseModel):
     status: str
     decision_comment: Optional[str]
     decided_at: Optional[datetime]
+    decided_by: Optional[str] = None
     created_at: datetime
     messages_count: int = 0
 
@@ -107,8 +109,8 @@ def update_proposal(proposal_id: int, payload: ProposalCreate, db: Session = Dep
     return _to_out(p)
 
 
-@router.patch("/{proposal_id}/decide", response_model=ProposalOut)
-def decide_proposal(proposal_id: int, payload: ProposalDecide, db: Session = Depends(get_db)):
+@router.patch("/{proposal_id}/decide", response_model=ProposalOut, dependencies=[Depends(require_staff)])
+def decide_proposal(proposal_id: int, payload: ProposalDecide, db: Session = Depends(get_db), actor: dict = Depends(get_actor)):
     p = db.query(Proposal).filter(Proposal.id == proposal_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Not found")
@@ -117,6 +119,7 @@ def decide_proposal(proposal_id: int, payload: ProposalDecide, db: Session = Dep
     p.status = payload.decision
     p.decision_comment = payload.comment
     p.decided_at = datetime.utcnow()
+    p.decided_by = actor["name"]
     db.commit()
     db.refresh(p)
     return _to_out(p)

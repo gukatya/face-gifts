@@ -129,6 +129,7 @@ export interface Proposal extends ProposalCreate {
   status: "new" | "chat" | "approved" | "rejected";
   decision_comment?: string | null;
   decided_at?: string | null;
+  decided_by?: string | null;
   created_at: string;
   messages_count: number;
 }
