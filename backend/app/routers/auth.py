@@ -8,9 +8,10 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 ADMIN_TOKEN    = os.getenv("ADMIN_TOKEN",    "face-admin-token")
 EMPLOYEE_TOKEN = os.getenv("EMPLOYEE_TOKEN", "face-employee-token")
-# Personal token of the manager, Nika (reduced admin). Unlike the shared role tokens it
-# identifies one person, so her actions can be attributed reliably.
-MANAGER_TOKEN  = os.getenv("MANAGER_TOKEN", "")
+# Personal tokens of the managers (reduced admins). Unlike the shared role tokens
+# each one identifies a single person, so actions can be attributed reliably.
+MANAGER_TOKEN  = os.getenv("MANAGER_TOKEN", "")   # Nika
+NASTYA_TOKEN   = os.getenv("NASTYA_TOKEN", "")
 
 # Individual user accounts. Passwords can be overridden via env vars.
 _USERS = {
@@ -59,12 +60,15 @@ _USERS = {
 }
 
 
-# Nika (Veronika) is the manager: when a personal MANAGER_TOKEN is configured she
-# is upgraded from employee to manager. Without it she stays a regular employee.
-if MANAGER_TOKEN:
-    _USERS["nika"]["role"] = "manager"
-    _USERS["nika"]["position"] = "Manager"
-    _USERS["nika"]["token"] = MANAGER_TOKEN
+# A user listed here is upgraded from employee to manager when their personal token
+# is configured; without it they stay regular employees.
+_MANAGER_TOKENS: dict[str, str] = {}  # token -> user key
+for _key, _tok in (("nika", MANAGER_TOKEN), ("nastya", NASTYA_TOKEN)):
+    if _tok:
+        _USERS[_key]["role"] = "manager"
+        _USERS[_key]["position"] = "Manager"
+        _USERS[_key]["token"] = _tok
+        _MANAGER_TOKENS[_tok] = _key
 
 
 class LoginRequest(BaseModel):
@@ -85,7 +89,7 @@ def _role_for_token(token: Optional[str]) -> Optional[str]:
         return None
     if token == ADMIN_TOKEN:
         return "admin"
-    if MANAGER_TOKEN and token == MANAGER_TOKEN:
+    if token in _MANAGER_TOKENS:
         return "manager"
     if token == EMPLOYEE_TOKEN:
         return "employee"
@@ -120,13 +124,13 @@ def get_actor(
 ) -> dict:
     """Who is performing the request.
 
-    The manager has a personal token, so her name is verified. Admin and employee
+    A manager has a personal token, so the name is verified. Admin and employee
     tokens are shared, so the name comes from the client (X-User-Name, URL-encoded)
     and is only informational.
     """
     role = _role_for_token(x_auth_token)
     if role == "manager":
-        name = next((u["name"] for u in _USERS.values() if u["role"] == "manager"), "Менеджер")
+        name = _USERS[_MANAGER_TOKENS[x_auth_token]]["name"]
         return {"name": name, "role": role, "verified": True}
     name = unquote(x_user_name).strip()[:100] if x_user_name else ""
     return {"name": name or _ROLE_LABELS.get(role or "", "Неизвестно"), "role": role or "", "verified": False}
